@@ -16,7 +16,7 @@ class _Q:
     cv: Condition
     # one of these is used depending on mode
     dq: deque[Any] | None = None
-    heap: list[tuple[int, float, Any]] | None = None
+    heap: list[tuple[int, int, Any]] | None = None
     seq: int = 0
     closed: bool = False
 
@@ -27,7 +27,7 @@ class QueueHub:
     Modes:
       - fifo: deque append/pop left
       - lifo: deque append/pop
-      - priority: heapq of (priority, t, item) (lower priority value first)
+      - priority: heapq of (priority, sequence, item) (lower priority value first)
     """
 
     def __init__(self, *, mode: str = "fifo", max_items: int = 100_000, namespace: str = "default") -> None:
@@ -79,7 +79,7 @@ class QueueHub:
             if q.mode == "priority":
                 assert q.heap is not None
                 q.seq += 1
-                heapq.heappush(q.heap, (int(priority), monotonic(), item))
+                heapq.heappush(q.heap, (int(priority), q.seq, item))
             else:
                 assert q.dq is not None
                 q.dq.append(item)
@@ -102,7 +102,7 @@ class QueueHub:
                 return None
             if q.mode == "priority":
                 assert q.heap is not None
-                _pri, _t, item = heapq.heappop(q.heap)
+                _pri, _seq, item = heapq.heappop(q.heap)
             elif q.mode == "lifo":
                 assert q.dq is not None
                 item = q.dq.pop()
