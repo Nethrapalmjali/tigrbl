@@ -147,7 +147,10 @@ class KVStore:
             return {"size": len(self._m), "max_items": self.max_items, "default_ttl_s": self.default_ttl_s}
 
     def _enforce_max(self, now: float) -> None:
-        # Evict arbitrary oldest-expiring entries to enforce cap
         while len(self._m) > self.max_items and self._h:
             e = heapq.heappop(self._h)
-            self._m.pop(e.key, None)
+            cur = self._m.get(e.key)
+            # A deleted and reinserted key can reuse a version with a new deadline.
+            if cur is None or cur.version != e.version or cur.expires_at != e.expires_at:
+                continue
+            del self._m[e.key]
