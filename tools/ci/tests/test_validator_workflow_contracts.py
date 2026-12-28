@@ -267,8 +267,21 @@ def test_pypi_publisher_uses_a_full_commit_sha() -> None:
     assert re.fullmatch(r"[0-9a-f]{40}", action.removeprefix(prefix))
 
 
+def test_pull_request_validation_uses_hosted_runners() -> None:
+    jobs = yaml.safe_load(_workflow("readme-pr.yml"))["jobs"]
+    for name, job in jobs.items():
+        if "runs-on" in job:
+            assert job["runs-on"] in {"ubuntu-24.04", "ubuntu-latest"}, name
+        elif name in {"branch-coverage", "proposed-branch-coverage"}:
+            assert job["with"]["hosted_only"] is True, name
+        elif name == "runner-policy":
+            assert job["with"] == {"policy_only": True}
+        else:
+            assert job["with"]["use_sad_lewin"] is False, name
+
+
 def test_actions_and_reusable_workflows_have_immutable_external_refs() -> None:
-    # The trusted runner group authorizes these PR jobs at refs/heads/master.
+    # These reusable validators are sourced from the protected default branch.
     trusted = {
         name: f"tigrbl/tigrbl/.github/workflows/{name}.yml@master"
         for name in (
@@ -318,3 +331,44 @@ def test_dependabot_tracks_actions_and_preserves_trusted_workflows() -> None:
     )
     assert {"/", "/.github/actions/setup-ci"} <= set(actions["directories"])
     assert {"dependency-name": "tigrbl/tigrbl"} in actions["ignore"]
+    assert actions["groups"] == {"github-actions": {"patterns": ["*"]}}
+
+
+def test_pr_matrices_have_no_parallelism_cap_or_cross_suite_dependencies() -> None:
+    jobs = yaml.safe_load(_workflow("readme-pr.yml"))["jobs"]
+    for name in (
+        "branch-coverage", "cli-smoke", "evidence-lanes", "gate-b-surface-closure",
+        "gate-c-conformance-security", "gate-d-reproducibility", "operator-surface",
+        "policy-governance",
+    ):
+        validators = yaml.safe_load(_workflow(name + ".yml"))["jobs"]
+        strategies = [job["strategy"] for job in validators.values() if "strategy" in job]
+        assert len(strategies) == (2 if name == "branch-coverage" else 1)
+        for strategy in strategies:
+            assert strategy["fail-fast"] is False
+            assert "max-parallel" not in strategy
+            if name in {"operator-surface", "gate-d-reproducibility"}:
+                assert strategy["matrix"]["python-version"] == [
+                    "3.11", "3.12", "3.13", "3.14", "3.15"
+                ]
+    for name, job in jobs.items():
+        if name == "ci-success":
+            continue
+        needs = job.get("needs", [])
+        if isinstance(needs, str):
+            needs = [needs]
+        assert set(needs) <= {"workflow-source", "runner-policy"}, name
+
+
+def test_untrusted_pr_gets_hosted_policy_result_without_api_access() -> None:
+    policy = yaml.safe_load(_workflow("cli-smoke.yml"))["jobs"]["runner-policy"]
+    assert policy["if"] == "inputs.policy_only && github.event_name == 'pull_request'"
+    assert policy["runs-on"] == "ubuntu-24.04"
+    assert policy["outputs"]["trusted"] == "${{ steps.verify.outputs.trusted || 'false' }}"
+    (verify,) = policy["steps"]
+    assert verify["id"] == "verify"
+    assert verify["if"] == (
+        "${{ github.event.pull_request.head.repo.full_name == github.repository && "
+        "github.event.pull_request.base.ref == 'master' && !endsWith(github.actor, '[bot]') "
+        "&& !endsWith(github.event.pull_request.user.login, '[bot]') }}"
+    )
