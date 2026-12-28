@@ -36,9 +36,7 @@ class CRUDMixin:
 
     def _build_url(self, path: str) -> str:
         """Build full URL from path."""
-        if path.startswith("/"):
-            return self._get_endpoint() + path
-        return f"{self._get_endpoint()}/{path}"
+        return f"{self._get_endpoint().rstrip('/')}/{path.lstrip('/')}"
 
     def _prepare_data(self, data: _Schema[Any] | dict | None) -> dict | None:
         """Prepare data for sending."""
