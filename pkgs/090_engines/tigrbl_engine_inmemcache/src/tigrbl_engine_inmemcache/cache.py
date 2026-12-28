@@ -28,6 +28,8 @@ class InMemCache:
         self.default_ttl_s = default_ttl_s
         self._lock = RLock()
         self._ordered: OrderedDict[str, _Entry] = OrderedDict()
+        # Deletes and overwrites can leave this bound early, causing only an extra scan.
+        self._earliest_expiry = float("inf")
 
     def _now(self) -> float:
         return monotonic()
@@ -45,6 +47,21 @@ class InMemCache:
             if not self._is_expired(entry, now):
                 return
             self._ordered.popitem(last=False)
+
+    def _evict_expired(self, now: float) -> None:
+        # Recency order does not imply expiry order.
+        expired = []
+        earliest = float("inf")
+        for key, entry in self._ordered.items():
+            if entry.expires_at is None:
+                continue
+            if self._is_expired(entry, now):
+                expired.append(key)
+            else:
+                earliest = min(earliest, entry.expires_at)
+        for key in expired:
+            del self._ordered[key]
+        self._earliest_expiry = earliest
 
     def get(self, key: str, default: Any = None) -> Any:
         now = self._now()
@@ -67,6 +84,10 @@ class InMemCache:
             expires_at = now + ttl if ttl is not None and ttl > 0 else None
             self._ordered[key] = _Entry(value=value, expires_at=expires_at)
             self._ordered.move_to_end(key, last=True)
+            if expires_at is not None:
+                self._earliest_expiry = min(self._earliest_expiry, expires_at)
+            if len(self._ordered) > self.max_items and self._earliest_expiry <= now:
+                self._evict_expired(now)
             while len(self._ordered) > self.max_items:
                 self._ordered.popitem(last=False)
 
@@ -77,3 +98,4 @@ class InMemCache:
     def clear(self) -> None:
         with self._lock:
             self._ordered.clear()
+            self._earliest_expiry = float("inf")
