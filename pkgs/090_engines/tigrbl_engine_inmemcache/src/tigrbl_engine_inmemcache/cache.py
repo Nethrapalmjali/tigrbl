@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import heapq
 from collections import OrderedDict
 from dataclasses import dataclass
 from threading import RLock
@@ -28,8 +29,7 @@ class InMemCache:
         self.default_ttl_s = default_ttl_s
         self._lock = RLock()
         self._ordered: OrderedDict[str, _Entry] = OrderedDict()
-        # Deletes and overwrites can leave this bound early, causing only an extra scan.
-        self._earliest_expiry = float("inf")
+        self._deadlines: list[tuple[float, str]] = []
 
     def _now(self) -> float:
         return monotonic()
@@ -48,20 +48,27 @@ class InMemCache:
                 return
             self._ordered.popitem(last=False)
 
-    def _evict_expired(self, now: float) -> None:
-        # Recency order does not imply expiry order.
-        expired = []
-        earliest = float("inf")
-        for key, entry in self._ordered.items():
-            if entry.expires_at is None:
+    def _make_room(self, now: float) -> None:
+        # Recency and expiry are independent. Stop as soon as capacity is met.
+        while len(self._ordered) > self.max_items:
+            if not self._deadlines or self._deadlines[0][0] > now:
+                self._ordered.popitem(last=False)
                 continue
-            if self._is_expired(entry, now):
-                expired.append(key)
-            else:
-                earliest = min(earliest, entry.expires_at)
-        for key in expired:
-            del self._ordered[key]
-        self._earliest_expiry = earliest
+            deadline, key = heapq.heappop(self._deadlines)
+            entry = self._ordered.get(key)
+            # A refresh or reinsertion may have superseded this deadline.
+            if entry is not None and entry.expires_at == deadline:
+                del self._ordered[key]
+
+        # Bound stale records from overwrites, deletes, and ordinary LRU eviction.
+        # Rebuild only after enough churn to amortize the cost.
+        if len(self._deadlines) > 2 * len(self._ordered) + 64:
+            self._deadlines = [
+                (entry.expires_at, key)
+                for key, entry in self._ordered.items()
+                if entry.expires_at is not None
+            ]
+            heapq.heapify(self._deadlines)
 
     def get(self, key: str, default: Any = None) -> Any:
         now = self._now()
@@ -85,11 +92,8 @@ class InMemCache:
             self._ordered[key] = _Entry(value=value, expires_at=expires_at)
             self._ordered.move_to_end(key, last=True)
             if expires_at is not None:
-                self._earliest_expiry = min(self._earliest_expiry, expires_at)
-            if len(self._ordered) > self.max_items and self._earliest_expiry <= now:
-                self._evict_expired(now)
-            while len(self._ordered) > self.max_items:
-                self._ordered.popitem(last=False)
+                heapq.heappush(self._deadlines, (expires_at, key))
+            self._make_room(now)
 
     def delete(self, key: str) -> bool:
         with self._lock:
@@ -98,4 +102,4 @@ class InMemCache:
     def clear(self) -> None:
         with self._lock:
             self._ordered.clear()
-            self._earliest_expiry = float("inf")
+            self._deadlines.clear()
