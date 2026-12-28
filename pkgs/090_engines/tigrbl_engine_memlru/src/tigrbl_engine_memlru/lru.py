@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
+from math import isfinite
 from threading import RLock
 from time import monotonic
 from typing import Any
@@ -16,6 +17,9 @@ class _Entry:
 
 class LRUCache:
     """LRU cache with optional cost budget.
+
+    Entry and default costs, and any configured cost budget, must be finite
+    and positive.
 
     Eviction:
       - Always enforces max_items.
@@ -32,10 +36,10 @@ class LRUCache:
     ) -> None:
         if max_items <= 0:
             raise ValueError("max_items must be > 0")
-        if max_cost is not None and max_cost <= 0:
-            raise ValueError("max_cost must be > 0 if set")
-        if default_cost <= 0:
-            raise ValueError("default_cost must be > 0")
+        if max_cost is not None and (not isfinite(max_cost) or max_cost <= 0):
+            raise ValueError("max_cost must be finite and > 0 if set")
+        if not isfinite(default_cost) or default_cost <= 0:
+            raise ValueError("default_cost must be finite and > 0")
         self.max_items = int(max_items)
         self.max_cost = float(max_cost) if max_cost is not None else None
         self.default_cost = float(default_cost)
@@ -66,8 +70,8 @@ class LRUCache:
         if cost is None:
             cost = self.default_cost
         c = float(cost)
-        if c <= 0:
-            raise ValueError("cost must be > 0")
+        if not isfinite(c) or c <= 0:
+            raise ValueError("cost must be finite and > 0")
         now = monotonic()
         with self._lock:
             old = self._od.pop(key, None)
