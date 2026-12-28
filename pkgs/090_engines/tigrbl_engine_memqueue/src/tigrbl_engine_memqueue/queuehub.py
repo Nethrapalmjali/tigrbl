@@ -120,10 +120,7 @@ class QueueHub:
             if max_items is not None:
                 n = min(n, int(max_items))
             for _ in range(n):
-                item = self.get(name, timeout=0.0)
-                if item is None:
-                    break
-                out.append(item)
+                out.append(self.get(name, timeout=0.0))
             return out
 
     def size(self, name: str) -> int:
