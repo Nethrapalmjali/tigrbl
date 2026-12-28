@@ -154,3 +154,7 @@ class KVStore:
             if cur is None or cur.version != e.version or cur.expires_at != e.expires_at:
                 continue
             del self._m[e.key]
+
+        # With no live deadlines left, evict in insertion order.
+        while len(self._m) > self.max_items:
+            del self._m[next(iter(self._m))]

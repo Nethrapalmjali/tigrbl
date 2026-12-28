@@ -31,3 +31,15 @@ def test_eviction_continues_past_deleted_key(monkeypatch):
     store.set("c", "third", ttl_s=3)
 
     assert store.keys() == ["c"]
+
+
+@pytest.mark.parametrize("initial_ttl", [None, 30], ids=["no-ttl", "removed-ttl"])
+def test_capacity_without_live_deadlines(monkeypatch, initial_ttl):
+    monkeypatch.setattr(kv, "monotonic", lambda: 0.0)
+    store = kv.KVStore(max_items=1)
+    store.set("a", 1, ttl_s=initial_ttl)
+    store.set("a", 2)
+    store.set("b", 3)
+
+    assert store.keys() == ["b"]
+    assert store.get("b") == 3
