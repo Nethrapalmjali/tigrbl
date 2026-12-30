@@ -26,6 +26,11 @@ class KVStore:
 
     Keyspace is namespaced at engine level.
     TTL uses monotonic clock; cleanup is heap-based and amortized.
+
+    When a write exceeds max_items, the store evicts the key with the
+    earliest current deadline, even if it was just inserted. When no
+    deadlines remain, the store evicts keys in insertion order. Updating
+    a key preserves its original position.
     """
 
     def __init__(self, *, namespace: str = "default", default_ttl_s: float | None = None, max_items: int = 1_000_000) -> None:
