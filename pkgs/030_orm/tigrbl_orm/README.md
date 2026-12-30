@@ -157,6 +157,34 @@ print(tigrbl.__name__)
 PY
 ```
 
+**Give a table a ULID primary key**
+
+With the `tigrbl` facade installed, mix `ULIDPk` into a table to get a string primary key named `id`.
+
+```python
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from tigrbl.orm.mixins import ULIDPk
+from tigrbl.orm.tables import TableBase
+
+
+class Ticket(TableBase, ULIDPk):
+    __tablename__ = "tickets"
+
+
+engine = create_engine("sqlite://")
+Ticket.__table__.create(engine)
+with Session(engine) as session:
+    ticket = Ticket()
+    session.add(ticket)
+    session.flush()
+    print(ticket.id)
+```
+
+When you omit `id`, SQLAlchemy runs the column default during the insert. After
+`flush()`, `ticket.id` holds a 26-character uppercase ULID. The mixin marks `id`
+as an output field for creation, so Tigrbl omits it from the generated create schema.
+
 ### Configuration
 
 Configure `tigrbl-orm` through the APIs in [package source](https://github.com/tigrbl/tigrbl/blob/master/pkgs/030_orm/tigrbl_orm/pyproject.toml); its [manifest](https://github.com/tigrbl/tigrbl/blob/master/pkgs/030_orm/tigrbl_orm/pyproject.toml) describes installation requirements, not an implicit service configuration. No additional package-global configuration contract is inferred from dependencies.
