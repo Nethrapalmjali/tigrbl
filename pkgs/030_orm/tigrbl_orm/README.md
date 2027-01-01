@@ -157,6 +157,48 @@ print(tigrbl.__name__)
 PY
 ```
 
+**Give a table a ULID primary key**
+
+Mix `ULIDPk` into a table and bind an in-memory SQLite engine with
+`@engine_ctx`. This example uses the `tigrbl` facade and sends a create
+request directly to the app without starting a server.
+
+```python
+import asyncio
+
+import httpx
+from tigrbl import TableBase, TigrblApp, engine_ctx
+from tigrbl.factories.engine import mem
+from tigrbl.orm.mixins import ULIDPk
+
+
+@engine_ctx(mem(async_=False))
+class Ticket(TableBase, ULIDPk):
+    __tablename__ = "tickets"
+    __resource__ = "ticket"
+
+
+app = TigrblApp()
+app.include_tables([Ticket])
+app.install_engines(tables=[Ticket])
+app.initialize()
+
+
+async def main():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/ticket", json={})
+        response.raise_for_status()
+        print(response.json()["id"])
+
+
+asyncio.run(main())
+```
+
+The generated create schema omits `id`. Tigrbl manages the session and
+transaction. The column default generates the ULID when the insert is
+flushed, so the create response includes a 26-character uppercase `id`.
+
 ### Configuration
 
 Configure `tigrbl-orm` through the APIs in [package source](https://github.com/tigrbl/tigrbl/blob/master/pkgs/030_orm/tigrbl_orm/pyproject.toml); its [manifest](https://github.com/tigrbl/tigrbl/blob/master/pkgs/030_orm/tigrbl_orm/pyproject.toml) describes installation requirements, not an implicit service configuration. No additional package-global configuration contract is inferred from dependencies.
