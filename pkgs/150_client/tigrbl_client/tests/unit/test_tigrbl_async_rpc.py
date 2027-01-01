@@ -1,6 +1,6 @@
+import json
 from unittest.mock import patch
 
-import json
 import httpx
 import pytest
 
@@ -86,3 +86,60 @@ async def test_acall_invalid_json_propagates():
         client = TigrblClient("http://example.com/api")
         with pytest.raises(json.JSONDecodeError):
             await client.acall("test.method")
+
+
+def _rpc_reply(**payload):
+    async def fake_post(self, url, *, json=None, headers=None):
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"jsonrpc": "2.0", "id": json["id"], **payload},
+        )
+
+    return fake_post
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [False, True])
+@pytest.mark.parametrize("error_code", [False, True])
+@pytest.mark.parametrize(
+    "reply, expected, rpc_code",
+    [
+        ({"result": "pong"}, "pong", 0),
+        ({"error": {"code": -32601, "message": "Unknown method"}}, None, -32601),
+        ({"error": {"message": "Server error"}}, None, -32000),
+    ],
+    ids=["success", "rpc-error", "missing-code"],
+)
+async def test_acall_code_combinations(
+    status_code, error_code, reply, expected, rpc_code
+):
+    """An HTTP 200 response can carry either an RPC result or an RPC error."""
+    with patch.object(httpx.AsyncClient, "post", new=_rpc_reply(**reply)):
+        async with TigrblClient("https://example.org/api") as client:
+            result = await client.acall(
+                "ping",
+                raise_error=False,
+                status_code=status_code,
+                error_code=error_code,
+            )
+
+    if status_code and error_code:
+        assert result == (expected, 200, rpc_code)
+    elif status_code:
+        assert result == (expected, 200)
+    elif error_code:
+        assert result == (expected, rpc_code)
+    else:
+        assert result == expected
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_acall_raises_rpc_error_with_code_and_message():
+    error = {"code": -32601, "message": "Unknown method"}
+    with patch.object(httpx.AsyncClient, "post", new=_rpc_reply(error=error)):
+        async with TigrblClient("https://example.org/api") as client:
+            with pytest.raises(RuntimeError, match="RPC error -32601: Unknown method"):
+                await client.acall("missing", raise_error=True)
