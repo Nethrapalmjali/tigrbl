@@ -159,31 +159,45 @@ PY
 
 **Give a table a ULID primary key**
 
-With the `tigrbl` facade installed, mix `ULIDPk` into a table to get a string primary key named `id`.
+Mix `ULIDPk` into a table and bind an in-memory SQLite engine with
+`@engine_ctx`. This example uses the `tigrbl` facade and sends a create
+request directly to the app without starting a server.
 
 ```python
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
+import asyncio
+
+import httpx
+from tigrbl import TableBase, TigrblApp, engine_ctx
+from tigrbl.factories.engine import mem
 from tigrbl.orm.mixins import ULIDPk
-from tigrbl.orm.tables import TableBase
 
 
+@engine_ctx(mem(async_=False))
 class Ticket(TableBase, ULIDPk):
     __tablename__ = "tickets"
+    __resource__ = "ticket"
 
 
-engine = create_engine("sqlite://")
-Ticket.__table__.create(engine)
-with Session(engine) as session:
-    ticket = Ticket()
-    session.add(ticket)
-    session.flush()
-    print(ticket.id)
+app = TigrblApp()
+app.include_tables([Ticket])
+app.install_engines(tables=[Ticket])
+app.initialize()
+
+
+async def main():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/ticket", json={})
+        response.raise_for_status()
+        print(response.json()["id"])
+
+
+asyncio.run(main())
 ```
 
-When you omit `id`, SQLAlchemy runs the column default during the insert. After
-`flush()`, `ticket.id` holds a 26-character uppercase ULID. The mixin marks `id`
-as an output field for creation, so Tigrbl omits it from the generated create schema.
+The generated create schema omits `id`. Tigrbl manages the session and
+transaction. The column default generates the ULID when the insert is
+flushed, so the create response includes a 26-character uppercase `id`.
 
 ### Configuration
 
